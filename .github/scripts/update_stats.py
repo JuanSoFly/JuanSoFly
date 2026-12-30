@@ -51,6 +51,108 @@ def get_repos():
     return repos
 
 
+BAR_PATH = ".github/assets/loc-bar.svg"
+BAR_SEGMENTS = 20
+BAR_SEG_WIDTH = 11
+BAR_SEG_HEIGHT = 5
+BAR_SEG_GAP = 3
+BAR_TOP_PAD = 5
+BAR_BOTTOM_PAD = 1
+BAR_WIDTH = BAR_SEGMENTS * BAR_SEG_WIDTH + (BAR_SEGMENTS - 1) * BAR_SEG_GAP
+BAR_HEIGHT = BAR_TOP_PAD + BAR_SEG_HEIGHT + BAR_BOTTOM_PAD
+
+GREEN_COLOR = "#2ea043"
+RED_COLOR = "#e5534b"
+EMPTY_COLOR = "#8b949e"
+
+
+def build_loc_bar_svg(additions, deletions):
+    total_changed = additions + deletions
+    if total_changed == 0:
+        green_count = 0
+        red_count = 0
+        add_pct = del_pct = 0.0
+    else:
+        add_pct = additions / total_changed * 100
+        del_pct = deletions / total_changed * 100
+        if additions == 0:
+            green_count, red_count = 0, BAR_SEGMENTS
+        elif deletions == 0:
+            green_count, red_count = BAR_SEGMENTS, 0
+        else:
+            green_count = round((additions / total_changed) * BAR_SEGMENTS)
+            green_count = max(1, min(BAR_SEGMENTS - 1, green_count))
+            red_count = BAR_SEGMENTS - green_count
+
+    rects = []
+    for i in range(BAR_SEGMENTS):
+        x = i * (BAR_SEG_WIDTH + BAR_SEG_GAP)
+        if total_changed == 0:
+            fill = f'fill="{EMPTY_COLOR}" fill-opacity="0.35"'
+        elif i < green_count:
+            fill = f'fill="{GREEN_COLOR}"'
+        else:
+            fill = f'fill="{RED_COLOR}"'
+        rects.append(
+            f'  <rect x="{x}" y="{BAR_TOP_PAD}" width="{BAR_SEG_WIDTH}" '
+            f'height="{BAR_SEG_HEIGHT}" rx="1.5" {fill}/>'
+        )
+
+    label = (
+        f"Lines of code: +{additions:,} added ({add_pct:.1f}%), "
+        f"-{deletions:,} deleted ({del_pct:.1f}%)"
+    )
+    svg = (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{BAR_WIDTH}" '
+        f'height="{BAR_HEIGHT}" viewBox="0 0 {BAR_WIDTH} {BAR_HEIGHT}" '
+        f'role="img" aria-label="{label}">\n'
+        + "\n".join(rects)
+        + "\n</svg>\n"
+    )
+    return svg, add_pct, del_pct
+
+
+def render_stats(commits, additions, deletions):
+    deleted_ratio = (deletions / additions * 100) if additions > 0 else 0.0
+    net_lines = additions - deletions
+
+    svg, add_pct, del_pct = build_loc_bar_svg(additions, deletions)
+    os.makedirs(os.path.dirname(BAR_PATH), exist_ok=True)
+    with open(BAR_PATH, "w", encoding="utf-8", newline="\n") as f:
+        f.write(svg)
+
+    alt = f"+{additions:,} added ({add_pct:.1f}%) / -{deletions:,} deleted ({del_pct:.1f}%)"
+    bar_img = (
+        f'<img src="{BAR_PATH}" alt="{alt}" '
+        f'width="{BAR_WIDTH}" height="{BAR_HEIGHT}">'
+    )
+
+    table = (
+        "<!-- STATS:START -->\n"
+        '<div align="center">\n\n'
+        "| Metric | Value |\n"
+        "| :--- | ---: |\n"
+        f"| **Commits** | `{commits:,}` |\n"
+        f"| **Lines of Code** | `+{additions:,}` / `-{deletions:,}` (Net: `{net_lines:,}`)<br>{bar_img} |\n"
+        f"| **Deleted Ratio** | `{deleted_ratio:.1f}%` |\n\n"
+        "</div>\n"
+        "<!-- STATS:END -->"
+    )
+
+    with open("README.md", "r", encoding="utf-8") as f:
+        content = f.read()
+
+    updated = re.sub(
+        r"<!-- STATS:START -->.*?<!-- STATS:END -->",
+        lambda _: table,
+        content,
+        flags=re.DOTALL,
+    )
+
+    with open("README.md", "w", encoding="utf-8", newline="\n") as f:
+        f.write(updated)
+
+
 def main():
     commits = additions = deletions = 0
 
@@ -68,31 +170,7 @@ def main():
                     additions += week.get("a", 0)
                     deletions += week.get("d", 0)
 
-    deleted_ratio = (deletions / additions * 100) if additions > 0 else 0.0
-    net_lines = additions - deletions
-
-    table = (
-        "<!-- STATS:START -->\n"
-        "| Metric | Value |\n"
-        "| :--- | ---: |\n"
-        f"| **Commits** | `{commits:,}` |\n"
-        f"| **Lines of Code** | `+{additions:,}` / `-{deletions:,}` (Net: `{net_lines:,}`) |\n"
-        f"| **Deleted Ratio** | `{deleted_ratio:.1f}%` |\n"
-        "<!-- STATS:END -->"
-    )
-
-    with open("README.md", "r", encoding="utf-8") as f:
-        content = f.read()
-
-    updated = re.sub(
-        r"<!-- STATS:START -->.*?<!-- STATS:END -->",
-        table,
-        content,
-        flags=re.DOTALL,
-    )
-
-    with open("README.md", "w", encoding="utf-8") as f:
-        f.write(updated)
+    render_stats(commits, additions, deletions)
 
 
 if __name__ == "__main__":
